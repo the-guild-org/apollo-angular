@@ -126,7 +126,10 @@ export class HttpBatchLinkHandler extends ApolloLink {
         const sub = fetch(req, this.httpClient, () => {
           throw new Error('File upload is not available when combined with Batching');
         }).subscribe({
-          next: result => observer.next(result.body),
+          next: response => {
+            operations.forEach(operation => operation.setContext({ response }));
+            observer.next(response.body);
+          },
           error: err => {
             if (err instanceof HttpErrorResponse)
               observer.error(convertHttpErrorToApolloError(err));
