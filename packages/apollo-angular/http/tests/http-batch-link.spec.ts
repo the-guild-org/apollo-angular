@@ -1,9 +1,11 @@
+import { tap } from 'rxjs/operators';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import {
   HttpClient,
   HttpContext,
   HttpContextToken,
   HttpHeaders,
+  HttpResponse,
   provideHttpClient,
 } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
@@ -128,6 +130,36 @@ describe('HttpBatchLink', () => {
         });
       }, 50);
     }));
+
+  test('should expose the HTTP response in each operation context before delivering results', () => {
+    const onResult = vi.fn();
+    const afterware = new ApolloLink((op, forward) =>
+      forward(op).pipe(tap(result => onResult(op.getContext(), result))),
+    );
+    const link = afterware.concat(httpLink.create({ uri: 'graphql', batchMax: 2 }));
+    const query = gql`
+      query hero($id: ID!) {
+        hero(id: $id) {
+          name
+        }
+      }
+    `;
+
+    for (const id of ['1', '2']) {
+      execute(link, { query, variables: { id }, context: { requestId: id } }).subscribe(noop);
+    }
+
+    const body = [{ data: { hero: { name: 'Superman' } } }, { data: { hero: { name: 'Batman' } } }];
+    httpBackend.expectOne('graphql').flush(body, { headers: { 'X-Batch-Id': 'batch-1' } });
+
+    expect(onResult).toHaveBeenCalledTimes(2);
+    const [[first, firstResult], [second, secondResult]] = onResult.mock.calls;
+    expect(first.response).toBeInstanceOf(HttpResponse);
+    expect(first.response.headers.get('X-Batch-Id')).toBe('batch-1');
+    expect(second.response).toBe(first.response);
+    expect([first.requestId, second.requestId]).toEqual(['1', '2']);
+    expect([firstResult, secondResult]).toEqual(body);
+  });
 
   test('should send it as JSON with right body and headers', () =>
     new Promise<void>(done => {
